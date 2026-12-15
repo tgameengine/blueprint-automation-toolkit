@@ -1293,7 +1293,12 @@ paths:
   /blueprint/apply:
     post:
       summary: Apply a generic Blueprint edit plan
-      description: Returns 409 pie_edit_blocked while PIE is running.
+      description: |
+        Returns 409 pie_edit_blocked while PIE is running.
+        components.add and components.set support attach_parent and attach_socket_name
+        on local scene components. Explicit sockets and bones must exist on the parent.
+        An empty socket clears the binding. components.list includes attachment fields.
+        Set include_inherited to true to inspect ancestor and native scene components.
       requestBody:
         required: true
         content:

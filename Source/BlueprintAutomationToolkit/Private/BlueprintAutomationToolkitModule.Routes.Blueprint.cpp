@@ -7,6 +7,7 @@
 #include "Routes/Blueprint/BlueprintGraphApplyRequest.h"
 #include "Services/BlueprintGraphService.h"
 #include "Services/BlueprintService.h"
+#include "Services/BlueprintComponentAttachment.h"
 #include "Async/Async.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
@@ -276,10 +277,10 @@ namespace
 			const TArray<TSharedPtr<FJsonValue>>& Arr = Value->AsArray();
 			if (Arr.Num() == 3)
 			{
-				OutVec.X = (float)Arr[0]->AsNumber();
-				OutVec.Y = (float)Arr[1]->AsNumber();
-				OutVec.Z = (float)Arr[2]->AsNumber();
-				return true;
+				double X, Y, Z;
+				if (!Arr[0]->TryGetNumber(X) || !Arr[1]->TryGetNumber(Y) || !Arr[2]->TryGetNumber(Z)) return false;
+				OutVec = FVector((float)X, (float)Y, (float)Z);
+				return !OutVec.ContainsNaN();
 			}
 			return false;
 		}
@@ -590,6 +591,7 @@ namespace
 	enum class EBATBlueprintComponentKind : uint8
 	{
 		Unsupported,
+		Scene,
 		StaticMesh,
 		ISM,
 		HISM,
@@ -600,6 +602,12 @@ namespace
 	{
 		FString S = ClassPath;
 		S.TrimStartAndEndInline();
+		if (S.Equals(TEXT("/Script/Engine.SceneComponent"), ESearchCase::IgnoreCase)
+			|| S.Equals(TEXT("USceneComponent"), ESearchCase::IgnoreCase)
+			|| S.Equals(TEXT("SceneComponent"), ESearchCase::IgnoreCase))
+		{
+			return EBATBlueprintComponentKind::Scene;
+		}
 		if (S.Equals(TEXT("/Script/Engine.StaticMeshComponent"), ESearchCase::IgnoreCase)
 			|| S.Equals(TEXT("UStaticMeshComponent"), ESearchCase::IgnoreCase)
 			|| S.Equals(TEXT("StaticMeshComponent"), ESearchCase::IgnoreCase))
@@ -631,6 +639,8 @@ namespace
 	{
 		switch (Kind)
 		{
+		case EBATBlueprintComponentKind::Scene:
+			return USceneComponent::StaticClass();
 		case EBATBlueprintComponentKind::StaticMesh:
 			return UStaticMeshComponent::StaticClass();
 		case EBATBlueprintComponentKind::ISM:
@@ -877,49 +887,44 @@ namespace
 		return nullptr;
 	}
 
-	static USceneComponent* FindBlueprintComponentTemplateByName(UBlueprint* Blueprint, const FString& ComponentName)
+	static bool ResolveComponentAttachment(UBlueprint* Blueprint, USCS_Node* Node, const TSharedPtr<FJsonObject>& Op,
+		BAT::Components::FAttachmentTarget& Target, FString& Error)
 	{
-		if (!Blueprint)
+		if (!Op->HasField(TEXT("attach_parent")) && !Op->HasField(TEXT("attach_socket_name")))
 		{
-			return nullptr;
+			return true;
 		}
 
-		if (USCS_Node* Node = FindSCSNodeByName(Blueprint, ComponentName))
+		FName ParentName;
+		FName SocketName = Node ? Node->AttachToName : NAME_None;
+		if (Op->HasField(TEXT("attach_parent")))
 		{
-			return Cast<USceneComponent>(Node->ComponentTemplate);
-		}
-
-		UClass* SearchClass = Blueprint->GeneratedClass;
-		if (!SearchClass)
-		{
-			SearchClass = Blueprint->SkeletonGeneratedClass;
-		}
-		if (!SearchClass)
-		{
-			SearchClass = Blueprint->ParentClass;
-		}
-
-		AActor* DefaultActor = SearchClass ? Cast<AActor>(SearchClass->GetDefaultObject()) : nullptr;
-		if (!DefaultActor)
-		{
-			return nullptr;
-		}
-
-		TInlineComponentArray<USceneComponent*> SceneComponents(DefaultActor);
-		for (USceneComponent* Component : SceneComponents)
-		{
-			if (!Component)
+			FString Parent;
+			if (!Op->HasTypedField<EJson::String>(TEXT("attach_parent"))
+				|| !Op->TryGetStringField(TEXT("attach_parent"), Parent) || Parent.Len() >= NAME_SIZE
+				|| (ParentName = FName(*Parent.TrimStartAndEnd())).IsNone())
 			{
-				continue;
-			}
-
-			if (Component->GetName().Equals(ComponentName, ESearchCase::IgnoreCase))
-			{
-				return Component;
+				Error = TEXT("invalid_attach_parent");
+				return false;
 			}
 		}
+		else if (Node && !BAT::Components::GetAttachment(Blueprint, Node->GetVariableName(), ParentName, SocketName, Error))
+		{
+			return false;
+		}
 
-		return nullptr;
+		if (Op->HasField(TEXT("attach_socket_name")))
+		{
+			FString Socket;
+			if (!Op->HasTypedField<EJson::String>(TEXT("attach_socket_name"))
+				|| !Op->TryGetStringField(TEXT("attach_socket_name"), Socket) || Socket.Len() >= NAME_SIZE)
+			{
+				Error = TEXT("invalid_attach_socket_name");
+				return false;
+			}
+			SocketName = FName(*Socket.TrimStartAndEnd());
+		}
+		return Target.Resolve(Blueprint, Node, ParentName, SocketName, Error);
 	}
 
 	static bool TryParseMobilityString(const FString& In, EComponentMobility::Type& OutMobility)
@@ -2927,21 +2932,37 @@ bool FBlueprintAutomationToolkitModule::ExecuteBlueprintPatch(const TSharedPtr<F
 				continue;
 			}
 
-			if (FindSCSNodeByName(Blueprint, Name))
+			if (Name.Len() + USimpleConstructionScript::ComponentTemplateNameSuffix.Len() >= NAME_SIZE
+				|| !FName::IsValidXName(Name, INVALID_OBJECTNAME_CHARACTERS) || FName(*Name).IsNone())
+			{
+				AddBlueprintOpError(OutErrors, OpIndex, TEXT("invalid_component_name"));
+				continue;
+			}
+			UClass* ComponentClass = ResolveBlueprintComponentClass(Kind);
+			if (!ComponentClass)
+			{
+				AddBlueprintOpError(OutErrors, OpIndex, TEXT("component_class_resolution_failed"));
+				continue;
+			}
+			// Do not report success for an auto-renamed component when a subsequent
+			// attachment would resolve to the original, possibly inherited component.
+			if (FindSCSNodeByName(Blueprint, Name) || ((OpObj->HasField(TEXT("attach_parent")) || OpObj->HasField(TEXT("attach_socket_name")))
+				&& Blueprint->SimpleConstructionScript->GenerateNewComponentName(ComponentClass, FName(*Name)) != FName(*Name)))
 			{
 				AddBlueprintOpError(OutErrors, OpIndex, TEXT("component_already_exists"));
 				continue;
 			}
 
+			BAT::Components::FAttachmentTarget Target;
+			FString AttachmentError;
+			if (!ResolveComponentAttachment(Blueprint, nullptr, OpObj, Target, AttachmentError))
+			{
+				AddBlueprintOpError(OutErrors, OpIndex, AttachmentError);
+				continue;
+			}
+
 			if (bApply)
 			{
-				UClass* ComponentClass = ResolveBlueprintComponentClass(Kind);
-				if (!ComponentClass)
-				{
-					AddBlueprintOpError(OutErrors, OpIndex, TEXT("component_class_resolution_failed"));
-					continue;
-				}
-
 				Blueprint->Modify();
 				USCS_Node* NewNode = Blueprint->SimpleConstructionScript->CreateNode(ComponentClass, FName(*Name));
 				if (!NewNode)
@@ -2949,8 +2970,15 @@ bool FBlueprintAutomationToolkitModule::ExecuteBlueprintPatch(const TSharedPtr<F
 					AddBlueprintOpError(OutErrors, OpIndex, TEXT("component_create_failed"));
 					continue;
 				}
-				NewNode->Modify();
-				Blueprint->SimpleConstructionScript->AddNode(NewNode);
+				if (Target.Parent)
+				{
+					Target.Apply(Blueprint, NewNode);
+				}
+				else
+				{
+					NewNode->Modify();
+					Blueprint->SimpleConstructionScript->AddNode(NewNode);
+				}
 			}
 
 			++ComponentsAdded;
@@ -2991,7 +3019,21 @@ bool FBlueprintAutomationToolkitModule::ExecuteBlueprintPatch(const TSharedPtr<F
 				Blueprint->Modify();
 				Blueprint->SimpleConstructionScript->Modify();
 				ExistingNode->Modify();
-				Blueprint->SimpleConstructionScript->RemoveNode(ExistingNode);
+				if (ExistingNode->GetChildNodes().IsEmpty())
+				{
+					Blueprint->SimpleConstructionScript->RemoveNode(ExistingNode);
+				}
+				else
+				{
+					// Child sockets belong to the deleted parent. Promote through the SCS
+					// API so children stay reachable from the tree after compilation.
+					for (USCS_Node* ChildNode : ExistingNode->GetChildNodes())
+					{
+						ChildNode->Modify();
+						ChildNode->AttachToName = NAME_None;
+					}
+					Blueprint->SimpleConstructionScript->RemoveNodeAndPromoteChildren(ExistingNode);
+				}
 			}
 
 			++ComponentsRemoved;
@@ -3029,7 +3071,7 @@ bool FBlueprintAutomationToolkitModule::ExecuteBlueprintPatch(const TSharedPtr<F
 			const bool bIsISM = ISMComp != nullptr;
 			const bool bIsSplineMesh = SplineMeshComp != nullptr;
 			const bool bHasMeshProperties = MeshComp != nullptr;
-			const bool bHasAttachmentProperties = OpObj->HasField(TEXT("attach_parent")) || OpObj->HasField(TEXT("attach_socket_name"));
+			const int32 PreviousErrors = OutErrors.Num();
 			for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : OpObj->Values)
 			{
 				const FString& Key = Pair.Key;
@@ -3054,45 +3096,16 @@ bool FBlueprintAutomationToolkitModule::ExecuteBlueprintPatch(const TSharedPtr<F
 				}
 			}
 
-			USceneComponent* AttachParentComp = nullptr;
-			USCS_Node* AttachParentNode = nullptr;
-			FName AttachSocketName = Node->AttachToName;
-			if (bHasAttachmentProperties)
+			if (OutErrors.Num() != PreviousErrors)
 			{
-				AttachParentComp = Node->GetParentComponentTemplate(Blueprint);
-
-				FString AttachParentName;
-				if (OpObj->TryGetStringField(TEXT("attach_parent"), AttachParentName))
-				{
-					AttachParentName.TrimStartAndEndInline();
-					if (AttachParentName.IsEmpty() || AttachParentName.Equals(TEXT("None"), ESearchCase::IgnoreCase))
-					{
-						AddBlueprintOpError(OutErrors, OpIndex, TEXT("invalid_attach_parent"));
-						continue;
-					}
-
-					AttachParentNode = FindSCSNodeByName(Blueprint, AttachParentName);
-					AttachParentComp = AttachParentNode
-						? Cast<USceneComponent>(AttachParentNode->ComponentTemplate)
-						: FindBlueprintComponentTemplateByName(Blueprint, AttachParentName);
-					if (!AttachParentComp)
-					{
-						AddBlueprintOpError(OutErrors, OpIndex, TEXT("attach_parent_not_found"));
-						continue;
-					}
-				}
-
-				FString AttachSocketString;
-				if (OpObj->TryGetStringField(TEXT("attach_socket_name"), AttachSocketString))
-				{
-					AttachSocketName = AttachSocketString.TrimStartAndEnd().IsEmpty() ? NAME_None : FName(*AttachSocketString.TrimStartAndEnd());
-				}
-
-				if (!AttachParentComp)
-				{
-					AddBlueprintOpError(OutErrors, OpIndex, TEXT("attach_parent_required"));
-					continue;
-				}
+				continue;
+			}
+			BAT::Components::FAttachmentTarget Target;
+			FString AttachmentError;
+			if (!ResolveComponentAttachment(Blueprint, Node, OpObj, Target, AttachmentError))
+			{
+				AddBlueprintOpError(OutErrors, OpIndex, AttachmentError);
+				continue;
 			}
 
 			FBATSplineMeshPatch SplineMeshPatch;
@@ -3106,127 +3119,82 @@ bool FBlueprintAutomationToolkitModule::ExecuteBlueprintPatch(const TSharedPtr<F
 				}
 			}
 
+			// Validate the complete operation before moving the node or changing its template.
+			FString MeshPath, MaterialPath, MobilityName;
+			UStaticMesh* Mesh = nullptr;
+			UMaterialInterface* Material = nullptr;
+			EComponentMobility::Type Mobility = SceneComp->Mobility;
+			if (OpObj->HasField(TEXT("static_mesh")))
+			{
+				const bool bValid = OpObj->HasTypedField<EJson::String>(TEXT("static_mesh"))
+					&& OpObj->TryGetStringField(TEXT("static_mesh"), MeshPath);
+				if (bValid && !MeshPath.IsEmpty()) Mesh = LoadObject<UStaticMesh>(nullptr, *MeshPath);
+				if (!bValid || (!MeshPath.IsEmpty() && !Mesh))
+				{
+					AddBlueprintOpError(OutErrors, OpIndex, TEXT("failed_to_load_static_mesh"));
+				}
+			}
+			if (OpObj->HasField(TEXT("material0")))
+			{
+				const bool bValid = OpObj->HasTypedField<EJson::String>(TEXT("material0"))
+					&& OpObj->TryGetStringField(TEXT("material0"), MaterialPath);
+				if (bValid && !MaterialPath.IsEmpty()) Material = LoadObject<UMaterialInterface>(nullptr, *MaterialPath);
+				if (!bValid || (!MaterialPath.IsEmpty() && !Material))
+				{
+					AddBlueprintOpError(OutErrors, OpIndex, TEXT("failed_to_load_material0"));
+				}
+			}
+			const bool bSetMobility = OpObj->HasField(TEXT("mobility"));
+			if (bSetMobility && (!OpObj->TryGetStringField(TEXT("mobility"), MobilityName) || !TryParseMobilityString(MobilityName, Mobility)))
+			{
+				AddBlueprintOpError(OutErrors, OpIndex, TEXT("invalid_mobility"));
+			}
+			auto ReadTransform = [&](const TCHAR* Key) -> TOptional<FVector>
+			{
+				if (const TSharedPtr<FJsonValue>* Value = OpObj->Values.Find(Key))
+				{
+					FVector Parsed;
+					if (TryParseVector3(*Value, Parsed) && !Parsed.ContainsNaN())
+					{
+						return Parsed;
+					}
+					AddBlueprintOpError(OutErrors, OpIndex, FString::Printf(TEXT("invalid_%s"), Key));
+				}
+				return {};
+			};
+			const TOptional<FVector> Location = ReadTransform(TEXT("relative_location"));
+			const TOptional<FVector> Rotation = ReadTransform(TEXT("relative_rotation"));
+			const TOptional<FVector> Scale = ReadTransform(TEXT("relative_scale3d"));
+			double CustomFloatCount = 0;
+			const bool bSetCustomFloats = bIsISM && OpObj->HasField(TEXT("num_custom_data_floats"));
+			if (bSetCustomFloats && (!OpObj->TryGetNumberField(TEXT("num_custom_data_floats"), CustomFloatCount)
+				|| !FMath::IsFinite(CustomFloatCount) || CustomFloatCount < 0 || CustomFloatCount > MAX_int32
+				|| CustomFloatCount != static_cast<int32>(CustomFloatCount)))
+			{
+				AddBlueprintOpError(OutErrors, OpIndex, TEXT("invalid_num_custom_data_floats"));
+			}
+			if (OutErrors.Num() != PreviousErrors)
+			{
+				continue;
+			}
+
 			if (bApply)
 			{
 				Blueprint->Modify();
-				if (Blueprint->SimpleConstructionScript)
-				{
-					Blueprint->SimpleConstructionScript->Modify();
-				}
+				Blueprint->SimpleConstructionScript->Modify();
 				Node->Modify();
-				if (AttachParentNode)
-				{
-					AttachParentNode->Modify();
-				}
 				SceneComp->Modify();
 				SceneComp->PreEditChange(nullptr);
-
-				FString StaticMeshPath;
-				if (MeshComp && OpObj->TryGetStringField(TEXT("static_mesh"), StaticMeshPath) && !StaticMeshPath.IsEmpty())
+				if (Mesh) MeshComp->SetStaticMesh(Mesh);
+				if (Material) MeshComp->SetMaterial(0, Material);
+				if (bSetMobility) SceneComp->SetMobility(Mobility);
+				if (Location) SceneComp->SetRelativeLocation(*Location);
+				if (Rotation) SceneComp->SetRelativeRotation(FRotator(Rotation->X, Rotation->Y, Rotation->Z));
+				if (Scale) SceneComp->SetRelativeScale3D(*Scale);
+				if (bSetCustomFloats) ISMComp->NumCustomDataFloats = static_cast<int32>(CustomFloatCount);
+				if (Target.Parent && Target.Apply(Blueprint, Node))
 				{
-					if (UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *StaticMeshPath))
-					{
-						MeshComp->SetStaticMesh(Mesh);
-					}
-					else
-					{
-						AddBlueprintOpError(OutErrors, OpIndex, TEXT("failed_to_load_static_mesh"));
-					}
-				}
-
-				FString MaterialPath;
-				if (MeshComp && OpObj->TryGetStringField(TEXT("material0"), MaterialPath) && !MaterialPath.IsEmpty())
-				{
-					if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, *MaterialPath))
-					{
-						MeshComp->SetMaterial(0, Mat);
-					}
-					else
-					{
-						AddBlueprintOpError(OutErrors, OpIndex, TEXT("failed_to_load_material0"));
-					}
-				}
-
-				FString MobilityStr;
-				if (OpObj->TryGetStringField(TEXT("mobility"), MobilityStr))
-				{
-					EComponentMobility::Type Mobility;
-					if (TryParseMobilityString(MobilityStr, Mobility))
-					{
-						SceneComp->SetMobility(Mobility);
-					}
-					else
-					{
-						AddBlueprintOpError(OutErrors, OpIndex, TEXT("invalid_mobility"));
-					}
-				}
-
-				if (const TSharedPtr<FJsonValue>* V = OpObj->Values.Find(TEXT("relative_location")))
-				{
-					FVector Parsed;
-					if (TryParseVector3(*V, Parsed))
-					{
-						SceneComp->SetRelativeLocation(Parsed);
-					}
-					else
-					{
-						AddBlueprintOpError(OutErrors, OpIndex, TEXT("invalid_relative_location"));
-					}
-				}
-				if (const TSharedPtr<FJsonValue>* V = OpObj->Values.Find(TEXT("relative_rotation")))
-				{
-					FVector Parsed;
-					if (TryParseVector3(*V, Parsed))
-					{
-						SceneComp->SetRelativeRotation(FRotator(Parsed.X, Parsed.Y, Parsed.Z));
-					}
-					else
-					{
-						AddBlueprintOpError(OutErrors, OpIndex, TEXT("invalid_relative_rotation"));
-					}
-				}
-				if (const TSharedPtr<FJsonValue>* V = OpObj->Values.Find(TEXT("relative_scale3d")))
-				{
-					FVector Parsed;
-					if (TryParseVector3(*V, Parsed))
-					{
-						SceneComp->SetRelativeScale3D(Parsed);
-					}
-					else
-					{
-						AddBlueprintOpError(OutErrors, OpIndex, TEXT("invalid_relative_scale3d"));
-					}
-				}
-
-				if (bHasAttachmentProperties)
-				{
-					if (AttachParentNode)
-					{
-						Node->SetParent(AttachParentNode);
-					}
-					else
-					{
-						Node->SetParent(AttachParentComp);
-					}
-					Node->AttachToName = AttachSocketName;
-					SceneComp->SetupAttachment(AttachParentComp, AttachSocketName);
 					bStructuralChange = true;
-				}
-
-				if (bIsISM)
-				{
-					double NumCustomDataFloats = 0.0;
-					if (OpObj->TryGetNumberField(TEXT("num_custom_data_floats"), NumCustomDataFloats))
-					{
-						if (NumCustomDataFloats < 0.0)
-						{
-							AddBlueprintOpError(OutErrors, OpIndex, TEXT("invalid_num_custom_data_floats"));
-						}
-						else
-						{
-							ISMComp->NumCustomDataFloats = (int32)NumCustomDataFloats;
-						}
-					}
 				}
 
 				if (bIsSplineMesh)
@@ -3306,31 +3274,30 @@ bool FBlueprintAutomationToolkitModule::ExecuteBlueprintPatch(const TSharedPtr<F
 			OpObj->TryGetStringField(TEXT("name_prefix"), NamePrefix);
 			OpObj->TryGetStringField(TEXT("class"), ClassFilter);
 
-			for (USCS_Node* Node : Blueprint->SimpleConstructionScript->GetAllNodes())
+			bool bIncludeInherited = false;
+			OpObj->TryGetBoolField(TEXT("include_inherited"), bIncludeInherited);
+			BAT::Components::VisitComponents(Blueprint, bIncludeInherited, [&](const BAT::Components::FComponentInfo& Info)
 			{
-				if (!Node || !Node->ComponentTemplate)
-				{
-					continue;
-				}
-
-				const FString CompName = Node->GetVariableName().ToString();
-				const FString ClassPath = Node->ComponentTemplate->GetClass()->GetPathName();
-
+				const FString CompName = Info.Name.ToString();
+				const FString ClassPath = Info.Class->GetPathName();
 				if (!NamePrefix.IsEmpty() && !CompName.StartsWith(NamePrefix, ESearchCase::IgnoreCase))
 				{
-					continue;
+					return;
 				}
 				if (!ClassFilter.IsEmpty() && !ClassPath.Equals(ClassFilter, ESearchCase::IgnoreCase)
-					&& !Node->ComponentTemplate->GetClass()->GetName().Equals(ClassFilter, ESearchCase::IgnoreCase))
+					&& !Info.Class->GetName().Equals(ClassFilter, ESearchCase::IgnoreCase))
 				{
-					continue;
+					return;
 				}
-
 				TSharedRef<FJsonObject> CompObj = MakeShared<FJsonObject>();
 				CompObj->SetStringField(TEXT("name"), CompName);
 				CompObj->SetStringField(TEXT("class"), ClassPath);
+				CompObj->SetBoolField(TEXT("inherited"), Info.bInherited);
+				CompObj->SetStringField(TEXT("attach_parent"), Info.Parent.IsNone() ? FString() : Info.Parent.ToString());
+				CompObj->SetStringField(TEXT("attach_socket_name"), Info.Socket.IsNone() ? FString() : Info.Socket.ToString());
+				CompObj->SetStringField(TEXT("parent_source"), Info.ParentSource);
 				ComponentsListed.Add(MakeShared<FJsonValueObject>(CompObj));
-			}
+			});
 
 			continue;
 		}
@@ -3421,7 +3388,7 @@ bool FBlueprintAutomationToolkitModule::ExecuteBlueprintPatch(const TSharedPtr<F
 		AddBlueprintOpError(OutErrors, OpIndex, TEXT("unsupported_blueprint_op"));
 	}
 
-	if (bApply && Blueprint)
+	if (bApply && Blueprint && (bStructuralChange || bCompileRequested || ComponentsUpdated || InstancesAdded))
 	{
 		Blueprint->Modify();
 		if (UEdGraph* ConstructionGraph = FBlueprintEditorUtils::FindUserConstructionScript(Blueprint))

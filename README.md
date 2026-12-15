@@ -1338,6 +1338,47 @@ Example request:
 
 Response fields include operation counts such as `variables_added`, `functions_added`, `components_added`, and `instances_added`.
 
+#### Attach a component to a parent, socket or bone
+
+`components.add` and `components.set` accept `attach_parent` and `attach_socket_name`.
+This example adds a transform pivot under a character's hand and moves an existing
+`ToolBody` component under that pivot. The character's skeletal mesh must already
+contain `hand_r`. Run this plan once, then use `components.set` to change the mount.
+
+```json
+{
+  "blueprint": "/Game/Characters/BP_Player.BP_Player",
+  "ops": [
+    {"op": "components.add", "class": "SceneComponent", "name": "ToolMount",
+     "attach_parent": "Mesh", "attach_socket_name": "hand_r"},
+    {"op": "components.set", "name": "ToolBody", "attach_parent": "ToolMount",
+     "attach_socket_name": ""},
+    {"op": "components.list", "include_inherited": true},
+    {"op": "compile"}
+  ]
+}
+```
+
+- Only locally declared scene components can move. The parent may be local,
+  inherited from another Blueprint, or native. Use the parent component name
+  or its native property name. A Character's `Mesh` can resolve to `CharacterMesh0`.
+- An omitted socket preserves the current socket on `components.set`. Use an
+  empty string to clear it. A socket-only edit requires an existing parent.
+  Reparenting keeps the relative transform.
+- Missing or orphaned parents, unknown sockets or bones, and cycles fail that
+  operation before attachment. A failed `components.set` validation also leaves
+  the existing transform intact. Earlier successful operations in the plan still apply.
+- Removing a component with children uses Unreal's SCS child promotion. Socket
+  names on the promoted children are cleared because they belonged to the old parent.
+  To preserve a particular subtree layout, move the children before removal.
+- `components.list` returns local components by default. Set `include_inherited`
+  to include ancestor Blueprint components and native scene components. Each entry
+  includes `inherited`, `attach_parent`, `attach_socket_name` and `parent_source`
+  (`local`, `inherited`, `native`, or empty for no explicit parent).
+
+For Editor Utility Blueprints and local Python without HTTP, see
+[Local Blueprint component attachments](Docs/ComponentScripting.md).
+
 Variable type strings supported by `variables.add`:
 
 - `bool`
