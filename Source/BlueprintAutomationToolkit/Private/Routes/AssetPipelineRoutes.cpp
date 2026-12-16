@@ -6,15 +6,38 @@
 #include "Transport/PolicyMiddleware.h"
 #include "Transport/RequestParsing.h"
 
-#include "Async/Async.h"
+#include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
 #include "HttpPath.h"
 #include "HttpResultCallback.h"
 #include "HttpServerRequest.h"
 #include "IHttpRouter.h"
 
+void FBlueprintAutomationToolkitModule::StopAssetCalls()
+{
+	FTSTicker::GetCoreTicker().RemoveTicker(AssetCallTicker);
+	AssetCallTicker.Reset();
+	TFunction<void(bool)> Call;
+	while (PendingAssetCalls.Dequeue(Call))
+	{
+		Call(false);
+	}
+}
+
 void FBlueprintAutomationToolkitModule::BindAssetPipelineRoutes()
 {
+	// Interchange waits by pumping the game thread's task graph. Invoking it
+	// inside a GameThread AsyncTask recursively enters the same queue in 5.5.
+	// Execute one request per editor tick outside that queue, including jobs.
+	AssetCallTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([this](float)
+	{
+		TFunction<void(bool)> Call;
+		if (PendingAssetCalls.Dequeue(Call))
+		{
+			Call(true);
+		}
+		return true;
+	}));
 	AssetImportFormatsRoute = Router->BindRoute(
 		FHttpPath(TEXT("/asset/import/formats")),
 		EHttpServerRequestVerbs::VERB_GET,
@@ -59,8 +82,13 @@ void FBlueprintAutomationToolkitModule::BindAssetPipelineRoutes()
 				}
 
 				const FString RequestId = ResolveOrCreateRequestId(Request);
-				AsyncTask(ENamedThreads::GameThread, [this, BodyObj, RequestId, OnComplete, Operation]()
+				PendingAssetCalls.Enqueue([this, BodyObj, RequestId, OnComplete, Operation](bool bRun)
 				{
+					if (!bRun)
+					{
+						OnComplete(MakeCanonicalErrorResponse(503, RequestId, TEXT("server_stopping"), TEXT("Asset request canceled.")));
+						return;
+					}
 					const FAssetPipelineService Service;
 					OnComplete(MakeCanonicalResponseFromAutomationResult(Operation(Service, BodyObj), RequestId));
 				});
@@ -143,8 +171,13 @@ void FBlueprintAutomationToolkitModule::BindAssetPipelineRoutes()
 				return true;
 			}
 
-			AsyncTask(ENamedThreads::GameThread, [this, BodyObj, RequestId, OnComplete]()
+			PendingAssetCalls.Enqueue([this, BodyObj, RequestId, OnComplete](bool bRun)
 			{
+				if (!bRun)
+				{
+					OnComplete(MakeCanonicalErrorResponse(503, RequestId, TEXT("server_stopping"), TEXT("Asset pipeline canceled.")));
+					return;
+				}
 				const FAssetPipelineService Service;
 				OnComplete(MakeCanonicalResponseFromAutomationResult(Service.ExecutePipeline(*this, BodyObj), RequestId));
 			});

@@ -1645,6 +1645,16 @@ FString FBlueprintAutomationToolkitModule::SubmitJob(const FString& Kind, const 
 		Jobs.Add(JobId, Job);
 	}
 
+	if (Kind == TEXT("asset.pipeline"))
+	{
+		PendingAssetCalls.Enqueue([this, JobId](bool bRun)
+		{
+			if (bRun) ExecuteJob(JobId);
+			else CancelJob(JobId);
+		});
+		return JobId;
+	}
+
 	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [this, JobId]()
 	{
 		ExecuteJob(JobId);

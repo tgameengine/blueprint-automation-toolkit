@@ -8,6 +8,7 @@
 #include "HttpServerResponse.h"
 #include "Containers/Array.h"
 #include "Containers/Map.h"
+#include "Containers/Queue.h"
 #include "Templates/SharedPointer.h"
 #include "Containers/Ticker.h"
 #include "HAL/CriticalSection.h"
@@ -434,6 +435,9 @@ private:
 	FHttpRouteHandle AssetSaveRoute;
 	FHttpRouteHandle AssetCreateRoute;
 	FHttpRouteHandle AssetImportFormatsRoute;
+	TQueue<TFunction<void(bool)>, EQueueMode::Mpsc> PendingAssetCalls;
+	FTSTicker::FDelegateHandle AssetCallTicker;
+	void StopAssetCalls();
 	FHttpRouteHandle AssetImportRoute;
 	FHttpRouteHandle AssetInspectRoute;
 	FHttpRouteHandle AssetConfigureRoute;

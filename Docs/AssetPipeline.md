@@ -29,6 +29,11 @@ The pipeline imports existing files. It does not generate a 3D model by itself. 
 
 All routes use BAT's canonical response envelope and token/permission policy. Import, configure, pipeline, and capture require both `editor` and `filesystem` permission. Inspect and validate require `editor`.
 
+Asset operations run from the editor ticker, one queued request or pipeline job per tick.
+This lets Unreal Interchange process pending tasks during synchronous imports in UE 5.5.
+Queued mutations check again for Play In Editor before writing. Stop PIE and resubmit
+if the operation returns `pie_edit_blocked`. Stopping the server cancels queued work.
+
 ## Security model
 
 The importer is intentionally not an arbitrary filesystem or process-execution endpoint.
@@ -232,9 +237,65 @@ Normalized inspection fields include:
 - Skeletal Mesh LOD, bone, morph target, Skeleton, Physics Asset, bounds, and material slots
 - animation Skeleton, duration, and sampled key count
 - texture dimensions, sRGB, and compression setting
-- Sound Wave duration and channel count
+- Sound Wave playback duration, source duration, imported sample rate, channel count and loop state
 
 ## Configure and repair
+
+### Sound Wave loops
+
+Check `GET /asset/import/formats` for `wav` in `allowedExtensions` and
+`soundWaveLooping: true`. Use an approved source folder for the WAV files.
+The following `POST /asset/pipeline/execute` request imports two PCM WAVs,
+configures both as loops and checks the resulting Sound Wave assets.
+
+```json
+{
+  "steps": [
+    {
+      "op": "import",
+      "payload": {
+        "sources": ["SourceArt/Audio/S_Wind.wav", "SourceArt/Audio/S_Motor.wav"],
+        "destination": "/Game/Audio",
+        "expected_type": "SoundWave"
+      }
+    },
+    {
+      "op": "configure",
+      "payload": {
+        "path": "$imported",
+        "sound_wave": {"looping": true},
+        "save": true
+      }
+    },
+    {"op": "validate", "payload": {"path": "$imported"}},
+    {"op": "inspect", "payload": {"path": "$imported"}}
+  ]
+}
+```
+
+For an existing clip, send the following body to `POST /asset/configure`
+to restore one-shot playback.
+
+```json
+{
+  "path": "/Game/Audio/S_Motor.S_Motor",
+  "sound_wave": {"looping": false},
+  "save": true
+}
+```
+
+Use a JSON boolean. Before applying the option, BAT checks that every target
+is a Sound Wave. A malformed option returns `bad_args` and a missing or
+incompatible target returns `bad_sound_wave`. Dry runs check option syntax
+without loading the targets. Looping affects direct wave playback. Sound Cues
+control looping in their own graphs.
+
+Read `looping`, `channelCount`, `importedSampleRateHz` and
+`sourceDurationSeconds` from each inspected asset. The existing
+`durationSeconds` field follows Unreal playback semantics and can report
+indefinite duration for a loop. Use `sourceDurationSeconds` to measure the
+clip length. For imported audio, validation checks the finite underlying
+duration even when the wave loops.
 
 ### Explicit Static Mesh configuration
 

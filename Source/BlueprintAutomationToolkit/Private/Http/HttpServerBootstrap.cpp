@@ -59,6 +59,7 @@ void FBlueprintAutomationToolkitModule::StopServer()
 	}
 
 	UnbindRoutes();
+	StopAssetCalls();
 	Router.Reset();
 	bServerRunning = false;
 	UE_LOG(LogBlueprintAutomationToolkit, Log, TEXT("Server stopped."));

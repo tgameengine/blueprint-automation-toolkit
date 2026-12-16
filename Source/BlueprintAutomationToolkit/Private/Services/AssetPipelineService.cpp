@@ -1079,7 +1079,12 @@ namespace
 		{
 			Description->SetStringField(TEXT("assetType"), TEXT("audio"));
 			Description->SetNumberField(TEXT("durationSeconds"), SoundWave->GetDuration());
+			// GetDuration() reports indefinite playback on a loop. Keep its
+			// existing semantics and expose the underlying clip separately.
+			Description->SetNumberField(TEXT("sourceDurationSeconds"), SoundWave->Duration);
+			Description->SetNumberField(TEXT("importedSampleRateHz"), SoundWave->GetImportedSampleRate());
 			Description->SetNumberField(TEXT("channelCount"), SoundWave->NumChannels);
+			Description->SetBoolField(TEXT("looping"), SoundWave->bLooping);
 		}
 		else if (Asset->IsA<UMaterialInterface>())
 		{
@@ -1260,7 +1265,8 @@ namespace
 		}
 		else if (USoundWave* SoundWave = Cast<USoundWave>(Asset))
 		{
-			if (SoundWave->GetDuration() <= 0.0f || SoundWave->NumChannels <= 0)
+			const float ClipDuration = SoundWave->bProcedural ? SoundWave->GetDuration() : SoundWave->Duration;
+			if (!FMath::IsFinite(ClipDuration) || ClipDuration <= 0.0f || SoundWave->NumChannels <= 0)
 			{
 				AddIssue(TEXT("error"), TEXT("audio_empty"), TEXT("Sound Wave has no playable duration or channels."), TEXT("Reimport the source audio."));
 			}
@@ -1537,6 +1543,7 @@ FAutomationResult FAssetPipelineService::DescribeImportFormats(FBlueprintAutomat
 		TEXT("auto"), TEXT("static_mesh"), TEXT("skeletal_mesh"), TEXT("animation")
 	}));
 	Data->SetBoolField(TEXT("customFactoryAdapters"), true);
+	Data->SetBoolField(TEXT("soundWaveLooping"), true);
 	Data->SetBoolField(TEXT("dryRun"), true);
 	Data->SetBoolField(TEXT("fingerprintSkip"), true);
 	Data->SetStringField(TEXT("pipelineVersion"), PipelineVersion);
@@ -1599,6 +1606,10 @@ FAutomationResult FAssetPipelineService::ImportAssetsOnGameThread(
 	const TSharedPtr<FJsonObject>& Request) const
 {
 	check(IsInGameThread());
+	if (Module.IsPieSessionRunning())
+	{
+		return FAutomationResult::Error(TEXT("pie_edit_blocked"), TEXT("Stop PIE before editing assets."), 409);
+	}
 	TArray<FBATImportEntry> Entries;
 	FString ParseError;
 	if (!ParseImportEntries(Request, Entries, ParseError))
@@ -1899,10 +1910,25 @@ FAutomationResult FAssetPipelineService::ConfigureAssetsOnGameThread(
 	const TSharedPtr<FJsonObject>& Request) const
 {
 	check(IsInGameThread());
+	if (Module.IsPieSessionRunning())
+	{
+		return FAutomationResult::Error(TEXT("pie_edit_blocked"), TEXT("Stop PIE before editing assets."), 409);
+	}
 	TArray<FString> Paths;
 	if (!ExtractAssetPaths(Request, Paths))
 	{
 		return FAutomationResult::Error(TEXT("bad_args"), TEXT("Body requires 'path', 'target', or non-empty 'paths'."), 400);
+	}
+	const bool bConfigureLoop = Request->HasField(TEXT("sound_wave"));
+	bool bLooping = false;
+	if (bConfigureLoop)
+	{
+		const TSharedPtr<FJsonObject> Options = GetObjectField(Request, TEXT("sound_wave"));
+		if (!Options || Options->Values.Num() != 1 || !Options->HasTypedField<EJson::Boolean>(TEXT("looping")))
+		{
+			return FAutomationResult::Error(TEXT("bad_args"), TEXT("sound_wave requires a single boolean field 'looping'."), 400);
+		}
+		bLooping = Options->GetBoolField(TEXT("looping"));
 	}
 	if (TryGetBool(Request, TEXT("dry_run"), false))
 	{
@@ -1921,6 +1947,19 @@ FAutomationResult FAssetPipelineService::ConfigureAssetsOnGameThread(
 	TSharedPtr<FJsonObject> TextureOptions = GetObjectField(Request, TEXT("texture"));
 	TSharedPtr<FJsonObject> StaticOptions = GetObjectField(Request, TEXT("static_mesh"));
 	TSharedPtr<FJsonObject> SkeletalOptions = GetObjectField(Request, TEXT("skeletal_mesh"));
+
+	if (bConfigureLoop)
+	{
+		// Check the complete target list before modifying the first clip.
+		for (const FString& Path : Paths)
+		{
+			const UObject* Asset = LoadObject<UObject>(nullptr, *Path);
+			if (!Asset || !Asset->IsA<USoundWave>())
+			{
+				return FAutomationResult::Error(TEXT("bad_sound_wave"), FString::Printf(TEXT("Expected a Sound Wave at %s."), *Path), 400);
+			}
+		}
+	}
 
 	TArray<UObject*> ModifiedObjects;
 	TArray<TSharedPtr<FJsonValue>> Results;
@@ -1984,6 +2023,21 @@ FAutomationResult FAssetPipelineService::ConfigureAssetsOnGameThread(
 				Applied += 2;
 			}
 			Texture->PostEditChange();
+		}
+		else if (bConfigureLoop)
+		{
+			USoundWave* Wave = CastChecked<USoundWave>(Asset);
+			if (Wave->bLooping != bLooping)
+			{
+				// A generic PostEditChange would rebake FFT and envelope data.
+				FProperty* Property = FindFProperty<FBoolProperty>(USoundWave::StaticClass(), GET_MEMBER_NAME_CHECKED(USoundWave, bLooping));
+				Wave->PreEditChange(Property);
+				Wave->bLooping = bLooping;
+				FPropertyChangedEvent Changed(Property);
+				Wave->PostEditChangeProperty(Changed);
+				Actions.Add(TEXT("sound_wave_looping_configured"));
+				++Applied;
+			}
 		}
 		else if (UStaticMesh* StaticMesh = Cast<UStaticMesh>(Asset))
 		{
@@ -2177,6 +2231,10 @@ FAutomationResult FAssetPipelineService::CreateShowcaseAndCaptureOnGameThread(
 	const TSharedPtr<FJsonObject>& Request) const
 {
 	check(IsInGameThread());
+	if (Module.IsPieSessionRunning())
+	{
+		return FAutomationResult::Error(TEXT("pie_edit_blocked"), TEXT("Stop PIE before editing assets."), 409);
+	}
 	FString AssetPath;
 	if (!Request.IsValid()
 		|| (!Request->TryGetStringField(TEXT("asset"), AssetPath)
@@ -2410,6 +2468,10 @@ FAutomationResult FAssetPipelineService::ExecutePipelineOnGameThread(
 	const FString& JobId) const
 {
 	check(IsInGameThread());
+	if (Module.IsPieSessionRunning())
+	{
+		return FAutomationResult::Error(TEXT("pie_edit_blocked"), TEXT("Stop PIE before editing assets."), 409);
+	}
 	const TArray<TSharedPtr<FJsonValue>>* Steps = nullptr;
 	if (!Request.IsValid() || !Request->TryGetArrayField(TEXT("steps"), Steps) || !Steps || Steps->Num() == 0)
 	{

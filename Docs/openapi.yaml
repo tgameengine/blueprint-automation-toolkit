@@ -610,7 +610,7 @@ paths:
   /asset/import/formats:
     get:
       summary: Discover asset import formats and security limits
-      description: Returns the configured source roots, extension allowlist, per-file and batch size limits, common FBX modes, and pipeline feature flags.
+      description: Returns the configured source roots, extension allowlist, per-file and batch size limits, common FBX modes, and pipeline feature flags including soundWaveLooping.
       responses:
         '200':
           description: Import capabilities and active allowlists
@@ -648,7 +648,9 @@ paths:
       summary: Inspect imported assets and their Unreal relationships
       description: |
         Returns normalized type-specific information for Static Meshes, Skeletal Meshes, animations,
-        textures, materials, Skeletons, and Physics Assets. Dependency and referencer queries use the
+        textures, Sound Waves, materials, Skeletons, and Physics Assets. Sound Waves expose looping,
+        channelCount, importedSampleRateHz, sourceDurationSeconds and durationSeconds. The last field
+        reflects playback duration, which can be indefinite. Dependency and referencer queries use the
         Asset Registry. This read-only route remains available during PIE.
       requestBody:
         required: true
@@ -665,7 +667,7 @@ paths:
     post:
       summary: Repair or configure imported assets
       description: |
-        Supports automated reimport, material-slot assignment, texture color/compression settings,
+        Supports automated reimport, material-slot assignment, texture color/compression settings, Sound Wave looping,
         Static Mesh build settings, Nanite, generated box collision, Skeleton assignment, and Physics
         Asset creation. `mode: safe_auto` applies conservative normal-map and missing-collision/physics
         fixes. Returns 409 pie_edit_blocked while PIE is running.
@@ -2072,6 +2074,15 @@ components:
                 compression_settings:
                   type: integer
                   description: Unreal TextureCompressionSettings enum numeric value.
+            sound_wave:
+              type: object
+              description: Every target must be a Sound Wave when setting this option.
+              additionalProperties: false
+              required: [looping]
+              properties:
+                looping:
+                  type: boolean
+                  description: Loop the clip during direct wave playback.
             static_mesh:
               type: object
               properties:
