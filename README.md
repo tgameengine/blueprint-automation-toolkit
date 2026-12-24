@@ -4,6 +4,95 @@ Blueprint Automation Toolkit is an **Editor-only**, **localhost-only**, token-au
 
 The primary use case is a local AI agent driving Unreal Editor through a small set of deep, generic primitives across assets, reflected objects, Blueprints, animation references, skeleton data, and editor scene state instead of feature-specific gameplay commands.
 
+## See Blueprint Automation Toolkit in Action
+
+Turn natural-language prompts into verified Unreal Editor operations
+with Codex and Blueprint Automation Toolkit (BAT).
+
+The examples below were executed in a live Unreal Engine 5.5.4 editor
+with Safe Mode enabled, and with Python and the exec route disabled.
+
+### From Prompt to Unreal Editor
+
+| Generated Showcase | Blueprint Event Graph |
+|---|---|
+| ![Live Unreal showcase](Docs/Images/CodexExecutedExamples/01-showcase-map.png) | ![Generated Blueprint graph](Docs/Images/CodexExecutedExamples/02-telemetry-blueprint.png) |
+| Ten actors created and audited. | Blueprint compiled with zero errors. |
+
+| Spline Bridge | Animated Octopus |
+|---|---|
+| ![Spline-driven bridge](Docs/Images/CodexExecutedExamples/03-spline-bridge.png) | ![Animated octopus](Docs/Images/CodexExecutedExamples/08-animated-octopus.png) |
+| Spline-driven HISM Blueprint. | Textured skeletal mesh with a 34-bone skeleton. |
+
+[Watch the verified 10-second animation](Docs/Videos/CodexExecutedExamples/08-animated-octopus.mp4)
+· [Explore all executed examples](Docs/CodexExecutedExamples.md)
+
+### Record Your Own 15-Second Demo with Codex
+
+Open the example project in Unreal Editor, start the authenticated
+BAT server locally, and paste the following prompt into Codex.
+
+```text
+Use Blueprint Automation Toolkit to record a 15-second live Unreal
+Editor demo of the included BAT showcase.
+
+1. Read Docs/LiveGameplayAutomation.md and discover the active BAT
+   endpoint using the local configuration. Authenticate with the local
+   bearer token. Never print or save the token in your report.
+
+2. Call GET /engine/discover, GET /health, GET /ai/capabilities,
+   and GET /capture/schema. Confirm the required permissions and
+   capture limits. Stop and report any missing prerequisites.
+
+3. Confirm PIE is stopped and no capture session is active.
+   Load /Game/BAT_CodexExamples/Maps/BAT_CodexShowcase
+   through POST /editor/level/load if needed. Audit the map and
+   confirm the generated Blueprint actors are present.
+
+4. Start PIE with POST /pie/start. Poll the returned job and
+   capabilities until PIE is running. Confirm that the primary
+   viewport shows the showcase before recording.
+
+5. Use POST /capture/session/start with the following JSON payload.
+
+   {
+     "source": "pie",
+     "pie_index": 0,
+     "output_format": "both",
+     "duration_seconds": 15,
+     "fps": 30,
+     "warmup_seconds": 1,
+     "width": 1920,
+     "height": 1080,
+     "file_prefix": "bat_codex_demo",
+     "stop_pie_when_complete": false
+   }
+
+   If MP4 is unavailable or 15 seconds is outside the platform
+   limits, use "png_sequence" instead. Respect the configured
+   frame limit. Report any unsupported settings.
+
+6. Poll GET /capture/session/status until the session is completed,
+   failed, or canceled. Inspect the first and last frames and
+   report captured frames, dropped frames, and output paths.
+
+7. In a cleanup step, stop any capture and PIE session that you
+   started if they are still active. Verify PIE is stopped.
+   Preserve captured evidence where possible.
+
+8. Report the route trace, capture state, manifest path, PNG paths,
+   and MP4 path if available. Do not modify or save project assets.
+
+Use only authenticated loopback BAT routes. Keep Safe Mode enabled.
+Do not use Python execution, console commands, or external encoders.
+```
+
+Capture output is stored beneath the project's `Saved` directory.
+Native MP4 availability depends on the Unreal platform recorder.
+PNG sequences provide a fallback and verification evidence.
+
+[Live Gameplay Automation API](Docs/LiveGameplayAutomation.md)
+
 ## Getting the Plugin
 
 | Source | Cost | What you get |
