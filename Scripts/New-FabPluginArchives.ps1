@@ -8,7 +8,7 @@ param(
 	[Parameter(Mandatory = $true)]
 	[string]$OutputDirectory,
 
-	[string[]]$EngineVersions = @("5.5", "5.6", "5.7", "5.8"),
+	[string[]]$EngineVersions = @("5.5", "5.6", "5.7", "5.8", "5.9"),
 
 	[string]$Revision = "fab-r2"
 )
@@ -105,6 +105,9 @@ function Test-FabArchive {
 			"$script:PluginName/Binaries/Win64/UnrealEditor.modules",
 			"$script:PluginName/Source/BlueprintAutomationToolkit/BlueprintAutomationToolkit.Build.cs"
 		)
+		if ([version]$EngineVersion -ge [version]"5.9") {
+			$RequiredEntries += "$script:PluginName/Binaries/Win64/UnrealEditor.uclasses"
+		}
 		foreach ($RequiredEntry in $RequiredEntries) {
 			if ($null -eq ($Archive.Entries | Where-Object FullName -eq $RequiredEntry)) {
 				throw "Archive is missing $RequiredEntry"

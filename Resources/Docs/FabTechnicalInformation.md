@@ -4,6 +4,9 @@
 
 - Typed localhost HTTP API for Unreal Editor automation
 - Blueprint graph inspection, editing, compilation, and saving
+- Validated component attachments to parent components, sockets and bones
+- Queued asset imports with a Play In Editor check before writing
+- Sound Wave loop settings and source duration and sample rate inspection
 - Native C++ UMG Widget Blueprint creation and professional Designer hierarchy,
   property, responsive anchor, padding, alignment, Box/Grid/Overlay slot,
   compile, rollback, and save automation without Python
@@ -32,7 +35,7 @@
 ## Asset Counts
 
 - Number of Blueprints: 0
-- Number of C++ Classes: 3
+- Number of C++ Classes: 4 (including the test class)
 - Network Replicated: No
 
 ## Platforms
@@ -49,7 +52,7 @@
 - Documentation:
   https://github.com/tgameengine/blueprint-automation-toolkit
 - Example Project:
-  https://github.com/tgameengine/blueprint-automation-toolkit/releases/download/v1.0.0/BATExampleProject-1.0.0.zip
+  https://github.com/tgameengine/blueprint-automation-toolkit/tree/main/Examples/BATExampleProject
 
 ## Important / Additional Notes
 
@@ -57,7 +60,7 @@
   plugins.
 - Uses Unreal Engine's built-in `UMG` and editor-only `UMGEditor` modules; no
   additional UMG plugin or external UI tool is required.
-- Requires Unreal Engine 5.5, 5.6, 5.7, or 5.8 on Windows.
+- Requires Unreal Engine 5.5, 5.6, 5.7, 5.8, or 5.9 on Windows.
 - No third-party software, external SDK, external DLL, package manager,
   subscription, telemetry, or required cloud service.
 - The asset pipeline uses Unreal's active importers. FBX/OBJ have typed BAT

@@ -1,6 +1,6 @@
 # AI Asset Pipeline
 
-Blueprint Automation Toolkit exposes an editor-only, agent-oriented asset pipeline for Unreal Engine 5.5–5.8. It closes the gap between a source model on disk and a verified Unreal result:
+Blueprint Automation Toolkit exposes an editor-only, agent-oriented asset pipeline for Unreal Engine 5.5–5.9. It closes the gap between a source model on disk and a verified Unreal result:
 
 ```text
 Codex prompt
@@ -498,7 +498,7 @@ This prompt maps directly to a pipeline request and produces a structured prompt
 
 ## Engine compatibility
 
-The implementation uses editor APIs available across UE 5.5–5.8:
+The implementation uses editor APIs available across UE 5.5–5.9:
 
 - `UAssetImportTask` and Asset Tools for importer dispatch
 - FBX import UI for typed FBX options

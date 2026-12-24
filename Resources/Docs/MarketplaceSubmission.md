@@ -2,7 +2,7 @@
 
 ## Pre-Submission
 
-- [x] Version bumped to 1.0.3 in .uplugin
+- [x] Version bumped to 1.0.4 in .uplugin
 - [x] `IsBetaVersion` and `IsExperimentalVersion` set to `false`
 - [x] `CreatedByURL`, `DocsURL`, `SupportURL` populated
 - [x] Required engine plugins disclosed: PCG, GeometryProcessing, GeometryScripting
@@ -12,9 +12,9 @@
 - [x] Final submission packages exclude generated `Intermediate`, `Build`, and `Saved` folders
 - [x] Every module declares `PlatformAllowList: Win64`
 - [x] Every `.h` and `.cpp` file starts with the AkaSoft 2026 copyright notice
-- [x] Plugin builds clean against UE 5.5, 5.6, 5.7, and 5.8 (Win64 Development Editor)
+- [x] Plugin builds clean against UE 5.5, 5.6, 5.7, 5.8, and 5.9 (Win64 Development Editor)
 - [x] No compiler warnings in plugin source
-- [x] All 49 automation tests pass in a clean UE 5.5 host project
+- [x] All 72 automation tests passed in each isolated host from UE 5.5 through 5.9 with the example import fixture. Four cases per host passed with warnings.
 - [x] Example project depends on BAT without redistributing the plugin
 
 ## Fab Listing Content
@@ -24,7 +24,7 @@
 - [x] **Long description:** (see below)
 - [ ] **Category:** Code Plugins > Developer
 - [ ] **Price:** $14.99
-- [x] **Supported engine versions:** 5.5, 5.6, 5.7, 5.8
+- [x] **Supported engine versions:** 5.5, 5.6, 5.7, 5.8, 5.9
 - [ ] **Supported platforms:** Editor only (Win64)
 - [x] **Technical information:** See `FabTechnicalInformation.md`
 

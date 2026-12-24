@@ -13,8 +13,8 @@ The primary use case is a local AI agent driving Unreal Editor through a small s
 
 Both versions are identical in features. The Fab listing is a convenience option.
 
-The complete example host project is included in
-[`Examples/BATExampleProject`](Examples/BATExampleProject). It contains a
+The complete example host project is available in the source repository at
+[`Examples/BATExampleProject`](https://github.com/tgameengine/blueprint-automation-toolkit/tree/main/Examples/BATExampleProject). It contains a
 Codex-generated showcase map and three verified Blueprint assets while keeping
 the plugin itself as an external dependency. A packaged copy of the original
 minimal host is also available from the
@@ -52,7 +52,7 @@ The HTTP server runs inside Unreal Editor and accepts loopback connections only.
 The plugin also uses Unreal Engine's built-in editor, Blueprint, UMG/UMGEditor,
 geometry, HTTP/JSON, Slate, asset, and material modules. Source installations require a
 C++ toolchain supported by the target Unreal Engine version. Fab builds include
-compiled Win64 editor binaries for Unreal Engine 5.5, 5.6, 5.7, and 5.8.
+compiled Win64 editor binaries for Unreal Engine 5.5, 5.6, 5.7, 5.8, and 5.9.
 
 The asset pipeline dispatches through Unreal's active importers. FBX, OBJ, and
 common image formats are available in standard editor installations. glTF/GLB,
